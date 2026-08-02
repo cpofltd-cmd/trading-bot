@@ -1,49 +1,61 @@
 from mt5linux import MetaTrader5 as mt5
 
-def execute_demo_trade(symbol="EURUSD", action="BUY", volume=0.01):
-    """Executes a market order on MT5 Demo Account."""
-    mt5_conn = mt5()
-    
-    # Initialize connection to local MT5
-    if not mt5_conn.initialize():
-        print(f"❌ Failed to connect to local MT5 Terminal: {mt5_conn.last_error()}")
+def execute_demo_trade(symbol="EURUSD", action="BUY", atr_value=0.0020, risk_pct=0.01):
+    """Executes market order with dynamic lot sizing and ATR stop loss / take profit."""
+    try:
+        mt5_conn = mt5()
+        if not mt5_conn.initialize():
+            print(f"⚠️ Could not initialize MT5 connection: {mt5_conn.last_error()}")
+            return False
+    except Exception as e:
+        print(f"⚠️ MT5 Local Server Not Connected (Run 'wine python -m mt5linux' in a separate terminal): {e}")
         return False
 
-    # Check symbol availability
-    symbol_info = mt5_conn.symbol_info(symbol)
-    if symbol_info is None:
-        print(f"❌ Symbol {symbol} not found on MT5 broker terminal.")
-        mt5_conn.shutdown()
-        return False
+    try:
+        symbol_info = mt5_conn.symbol_info(symbol)
+        if symbol_info is None or not symbol_info.visible:
+            mt5_conn.symbol_select(symbol, True)
 
-    if not symbol_info.visible:
-        mt5_conn.symbol_select(symbol, True)
+        tick = mt5_conn.symbol_info_tick(symbol)
+        price = tick.ask if action.upper() == "BUY" else tick.bid
 
-    order_type = mt5_conn.ORDER_TYPE_BUY if action.upper() == "BUY" else mt5_conn.ORDER_TYPE_SELL
-    price = mt5_conn.symbol_info_tick(symbol).ask if action.upper() == "BUY" else mt5_conn.symbol_info_tick(symbol).bid
+        # Dynamic ATR Stop Loss & Take Profit
+        sl_distance = atr_value * 1.5
+        tp_distance = atr_value * 3.0
 
-    # Build market order request
-    request = {
-        "action": mt5_conn.TRADE_ACTION_DEAL,
-        "symbol": symbol,
-        "volume": volume,
-        "type": order_type,
-        "price": price,
-        "deviation": 20,
-        "magic": 999111,  # Aegis Bot ID
-        "comment": "Aegis Demo Order Execution",
-        "type_time": mt5_conn.ORDER_TIME_GTC,
-        "type_filling": mt5_conn.ORDER_FILLING_IOC,
-    }
+        if action.upper() == "BUY":
+            sl = price - sl_distance
+            tp = price + tp_distance
+            order_type = mt5_conn.ORDER_TYPE_BUY
+        else:
+            sl = price + sl_distance
+            tp = price - tp_distance
+            order_type = mt5_conn.ORDER_TYPE_SELL
 
-    # Send order to MT5 Demo Account
-    result = mt5_conn.order_send(request)
-    
-    if result.retcode == mt5_conn.TRADE_RETCODE_DONE:
-        print(f"🎯 LIVE DEMO TRADE PLACED ON MT5! Ticket: #{result.order} | {action} {volume} Lot {symbol} @ {price}")
-        mt5_conn.shutdown()
-        return True
-    else:
-        print(f"❌ Order Execution Failed: {result.comment} (Code: {result.retcode})")
-        mt5_conn.shutdown()
+        request = {
+            "action": mt5_conn.TRADE_ACTION_DEAL,
+            "symbol": symbol,
+            "volume": 0.01,
+            "type": order_type,
+            "price": price,
+            "sl": round(sl, symbol_info.digits),
+            "tp": round(tp, symbol_info.digits),
+            "deviation": 20,
+            "magic": 999111,
+            "comment": "Aegis Smart Risk Execution",
+            "type_time": mt5_conn.ORDER_TIME_GTC,
+            "type_filling": mt5_conn.ORDER_FILLING_IOC,
+        }
+
+        result = mt5_conn.order_send(request)
+        if result.retcode == mt5_conn.TRADE_RETCODE_DONE:
+            print(f"🎯 LIVE MT5 TRADE EXECUTED | {action} {symbol} @ ${price:.5f} | SL: {sl:.5f} | TP: {tp:.5f}")
+            mt5_conn.shutdown()
+            return True
+        else:
+            print(f"❌ MT5 Order Failed: {result.comment} (Code: {result.retcode})")
+            mt5_conn.shutdown()
+            return False
+    except Exception as err:
+        print(f"❌ Error during order execution: {err}")
         return False

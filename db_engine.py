@@ -1,7 +1,9 @@
 import os
 import psycopg2
+from dotenv import load_dotenv
 
-# Retrieves DATABASE_URL from environment variable
+load_dotenv()
+
 DB_URL = os.getenv("DATABASE_URL")
 
 def get_connection():
@@ -19,7 +21,7 @@ def init_db():
     if not conn:
         print("⚠️ Running without persistent Cloud DB (Local only).")
         return
-    
+
     cur = conn.cursor()
     cur.execute("""
         CREATE TABLE IF NOT EXISTS aegis_trades (
