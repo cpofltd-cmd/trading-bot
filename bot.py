@@ -1,75 +1,45 @@
-import os
-import requests
 import pandas as pd
 import yfinance as yf
-from paper_engine import init_db, execute_trade, get_portfolio_summary
 
-SYMBOL = "AAPL"
+# Watchlist: FX, Crypto, and Stocks
+SYMBOLS = ["EURUSD=X", "BTC-USD", "AAPL"]
 
-def get_market_indicators(symbol):
-    ticker = yf.Ticker(symbol)
-    df = ticker.history(period="5d", interval="5m")
-    
-    if df.empty or len(df) < 14:
-        return None
-        
-    df['SMA_10'] = df['Close'].rolling(window=10).mean()
-    df['SMA_30'] = df['Close'].rolling(window=30).mean()
-    
-    delta = df['Close'].diff()
-    gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
-    loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
+def calculate_rsi(data, window=14):
+    delta = data['Close'].diff()
+    gain = (delta.where(delta > 0, 0)).rolling(window=window).mean()
+    loss = (-delta.where(delta < 0, 0)).rolling(window=window).mean()
     rs = gain / loss
-    df['RSI'] = 100 - (100 / (1 + rs))
-    
-    latest = df.iloc[-1]
-    previous = df.iloc[-2]
-    
-    return {
-        "price": latest['Close'],
-        "sma10": latest['SMA_10'],
-        "sma30": latest['SMA_30'],
-        "rsi": latest['RSI'],
-        "prev_sma10": previous['SMA_10'],
-        "prev_sma30": previous['SMA_30']
-    }
+    return 100 - (100 / (1 + rs))
 
-def run_strategy_scan():
-    print(f"--- Market Scan: {SYMBOL} ---")
-    data = get_market_indicators(SYMBOL)
+def run_scan():
+    print("🤖 Running Aegis Multi-Asset Scan...")
     
-    if not data:
-        print("Waiting for sufficient historical market data...")
-        return
+    for symbol in SYMBOLS:
+        print(f"\n--- Market Scan: {symbol} ---")
+        df = yf.download(symbol, period="5d", interval="15m", progress=False)
+        
+        if df.empty:
+            print(f"⚠️ Could not fetch data for {symbol}")
+            continue
 
-    price = data['price']
-    rsi = data['rsi']
-    sma10 = data['sma10']
-    sma30 = data['sma30']
-    
-    print(f"Price: ${price:,.2f} | RSI: {rsi:.1f} | SMA10: ${sma10:,.2f} | SMA30: ${sma30:,.2f}")
-    
-    summary = get_portfolio_summary()
-    has_position = any(p['symbol'] == SYMBOL for p in summary['positions'])
-    
-    bullish_cross = (data['prev_sma10'] <= data['prev_sma30']) and (sma10 > sma30)
-    bearish_cross = (data['prev_sma10'] >= data['prev_sma30']) and (sma10 < sma30)
-    
-    if bullish_cross and rsi < 60 and not has_position:
-        print("🎯 BULLISH SIGNAL! Executing BUY...")
-        success, msg = execute_trade(symbol=SYMBOL, quantity=10, action="BUY")
-        print(f"Result: {msg}")
-        
-    elif (bearish_cross or rsi > 70) and has_position:
-        print("⚠️ BEARISH SIGNAL! Executing SELL...")
-        qty = next(p['quantity'] for p in summary['positions'] if p['symbol'] == SYMBOL)
-        success, msg = execute_trade(symbol=SYMBOL, quantity=qty, action="SELL")
-        print(f"Result: {msg}")
-        
-    else:
-        print("⚡ No strategy triggers met. Holding current state.")
+        df['SMA10'] = df['Close'].rolling(window=10).mean()
+        df['SMA30'] = df['Close'].rolling(window=30).mean()
+        df['RSI'] = calculate_rsi(df)
+
+        latest_price = float(df['Close'].iloc[-1])
+        sma10 = float(df['SMA10'].iloc[-1])
+        sma30 = float(df['SMA30'].iloc[-1])
+        rsi = float(df['RSI'].iloc[-1])
+
+        print(f"Price: ${latest_price:.2f} | RSI: {rsi:.1f} | SMA10: ${sma10:.2f} | SMA30: ${sma30:.2f}")
+
+        # Signal Logic
+        if sma10 > sma30 and rsi < 60:
+            print(f"🚀 BUY SIGNAL DETECTED FOR {symbol}")
+        elif sma10 < sma30 or rsi > 70:
+            print(f"🔻 SELL / HOLD SIGNAL DETECTED FOR {symbol}")
+        else:
+            print(f"⚡ No strategy triggers met. Holding current state.")
 
 if __name__ == "__main__":
-    init_db(starting_cash=100000.0)
-    print("🤖 Running Scheduled Paper Trading Scan...")
-    run_strategy_scan()
+    run_scan()
