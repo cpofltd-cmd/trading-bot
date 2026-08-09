@@ -7,3 +7,5 @@ __pycache__/
 icmarkets_extracted/
 venv/
 .env
+*.db
+*.sqlite
